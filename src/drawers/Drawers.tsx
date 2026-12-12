@@ -10,7 +10,7 @@ import type { AIScenario, LocStrategy, RepayPlan, Scenario } from '../engine/typ
 import { LOCKABLE, useStore } from '../state/store';
 import { workerMode } from '../state/runner';
 import { C, FanChart, PALETTE } from '../ui/charts';
-import { Check, Drawer, Ev, Field, MoneyField, NumInput, Panel, ProbPill, Section, Seg, Select, Slider, download, fmt$, pct } from '../ui/components';
+import { Check, ConfirmButton, CopyButton, Drawer, Ev, Field, MoneyField, NumInput, Panel, ProbPill, Section, Seg, Select, Slider, download, fmt$, pct } from '../ui/components';
 
 export function Drawers() {
   const d = useStore((s) => s.drawer);
@@ -43,7 +43,8 @@ function Scenarios() {
         <button className="btn" onClick={() => st.newScenario(preset)}>Add preset</button>
         <span className="spacer" />
         <button className="btn" onClick={() => download('career-planner-scenarios.json', JSON.stringify({ version: 1, scenarios: st.scenarios }, null, 2))}>Export all</button>
-        <button className="btn" onClick={() => file.current?.click()}>Import</button>
+        <CopyButton text={() => JSON.stringify({ version: 1, scenarios: st.scenarios }, null, 2)} label="Copy all as JSON" />
+        <button className="btn" onClick={() => file.current?.click()}>Import file</button>
         <input ref={file} type="file" accept="application/json" style={{ display: 'none' }} onChange={async (e) => {
           const f = e.target.files?.[0]; if (!f) return;
           const err = st.importScenarios(await f.text());
@@ -64,7 +65,7 @@ function Scenarios() {
             <td className="row" style={{ gap: 4 }}>
               <button className="btn sm ghost" onClick={() => st.duplicate(s.id)}>Copy</button>
               <button className="btn sm ghost" onClick={() => download(`${s.name.replace(/\W+/g, '-')}.json`, JSON.stringify(s, null, 2))}>Export</button>
-              <button className="btn sm ghost" disabled={st.scenarios.length < 2} onClick={() => { if (confirm(`Delete "${s.name}"?`)) st.remove(s.id); }}>Delete</button>
+              <ConfirmButton label="Delete" confirmLabel="Confirm delete" disabled={st.scenarios.length < 2} onConfirm={() => st.remove(s.id)} />
             </td>
           </tr>
         ))}</tbody>
@@ -77,7 +78,7 @@ function Scenarios() {
         </div>
       </Panel>
       <Field label="Notes"><textarea value={sc.notes ?? ''} onChange={(e) => st.update((s) => { s.notes = e.target.value; })} rows={3} style={{ width: 420 }} /></Field>
-      <div className="row"><button className="btn ghost" onClick={() => { if (confirm('Reset the active scenario to defaults?')) st.resetActive(); }}>Reset active scenario to defaults</button><span className="tiny muted">Scenarios are saved automatically in this browser (localStorage).</span></div>
+      <div className="row"><ConfirmButton className="btn ghost" label="Reset active scenario to defaults" confirmLabel="Click again to reset" onConfirm={() => st.resetActive()} /><span className="tiny muted">Scenarios are saved automatically in this browser (localStorage).</span></div>
     </div>
   );
 }
@@ -329,7 +330,7 @@ function Advanced() {
       <div className="note">Same seed + same inputs = identical results. Simulation runs in a {workerMode()}; ~2,000 runs take under a second on a typical laptop, 10,000 a few seconds.</div>
       <Field label="Soft-factor admissions adjustment (index units)"><NumInput value={sc.luke.softAdj} onChange={(v) => upd((s) => { s.luke.softAdj = v; })} step={0.05} min={-1} max={1} width={70} /></Field>
       <div className="note">Model parameters (recruiting slopes, activity effects, hazards, AI shifts) live in <code>src/engine/recruiting.ts</code> and <code>src/data/careers.ts</code>; datasets in <code>src/data/</code>. See METHODOLOGY.md and RESEARCH.md in the repository.</div>
-      <button className="btn ghost" onClick={() => { if (confirm('Clear all saved scenarios in this browser?')) { localStorage.removeItem('career-planner-law-v1'); location.reload(); } }}>Clear saved data</button>
+      <ConfirmButton className="btn ghost" label="Clear saved data" confirmLabel="Click again to clear all scenarios" onConfirm={() => { try { localStorage.removeItem('career-planner-law-v1'); } catch { /* storage unavailable */ } location.reload(); }} />
     </div>
   );
 }

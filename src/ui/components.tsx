@@ -203,9 +203,24 @@ export function downloadCSV(name: string, rows: Record<string, unknown>[]) {
 }
 
 export function download(name: string, text: string, type = 'application/json') {
+  try {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch { /* downloads blocked */ }
+}
+
+// Two-step confirmation button (window.confirm is blocked in sandboxed viewers).
+export function ConfirmButton({ label, confirmLabel = 'Click again to confirm', onConfirm, className = 'btn sm ghost', disabled }: { label: ReactNode; confirmLabel?: ReactNode; onConfirm: () => void; className?: string; disabled?: boolean }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => { if (!armed) return; const t = setTimeout(() => setArmed(false), 4000); return () => clearTimeout(t); }, [armed]);
+  return <button className={`${className} ${armed ? 'danger' : ''}`} disabled={disabled} onClick={() => { if (armed) { setArmed(false); onConfirm(); } else setArmed(true); }}>{armed ? confirmLabel : label}</button>;
+}
+
+// Copy text to the clipboard (downloads may be blocked in sandboxed viewers).
+export function CopyButton({ text, label = 'Copy JSON', className = 'btn' }: { text: () => string; label?: ReactNode; className?: string }) {
+  const [done, setDone] = useState<string | null>(null);
+  return <button className={className} onClick={async () => { try { await navigator.clipboard.writeText(text()); setDone('Copied'); } catch { setDone('Copy blocked'); } setTimeout(() => setDone(null), 2000); }}>{done ?? label}</button>;
 }

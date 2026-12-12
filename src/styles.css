@@ -195,3 +195,4 @@ table.t tr.clickable { cursor: pointer; }
 .funnel .v { font-weight: 600; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 1500px) { .brand .sub { display: none; } .wstab { padding: 0 10px; } .topbar { gap: 10px; } }
+.btn.danger { border-color: var(--bad); color: #f0a597; }
