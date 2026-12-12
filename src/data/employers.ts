@@ -96,7 +96,7 @@ export const EMPLOYERS: Employer[] = [
   BL('fish', 'Fish & Richardson', 'Redwood City / San Diego', ['ip', 'patent', 'lit'], 0.4, 0.6, 0.9, 0.5, 0, 'preferred'),
   BL('venable', 'Venable', 'San Francisco', ['privacy', 'reg', 'corp'], 0.2, 0.3, 0.5, 0.2, 0.5),
   BL('manatt', 'Manatt, Phelps & Phillips', 'San Francisco', ['reg', 'public', 'lit'], 0.1, 0.3, 0.4, 0.3, 0.9),
-  BL('littler', 'Littler Mendelson', 'San Francisco / San Jose', ['labor', 'lit'], -0.1, 0.8, 0.2, 0.5, 0.3),
+  { ...BL('littler', 'Littler Mendelson', 'San Francisco / San Jose', ['labor', 'lit'], -0.1, 0.8, 0.2, 0.5, 0.3), node: 'mid', start: 190, startBonus: 10, compBasis: 'estimate', source: 'assume', hours: 55, barrier: 'Large employment-law firm that pays below the market scale; labor & employment interest valued' },
   // 101–500 & market-paying boutiques
   FIRM('large', 'gunderson', 'Gunderson Dettmer', 'Emerging-companies boutique', 'Redwood City / SF', ['corp', 'techtx'], 0.4, 1.0, 235, 1, 0, 0.1, 'biglaw', 'market'),
   FIRM('large', 'farella', 'Farella Braun + Martel', 'Regional firm', 'San Francisco', ['lit', 'realestate', 'labor', 'env'], 0.35, 0.8, 210, 0.3, 0.8, 0.3, 'mid'),

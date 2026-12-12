@@ -14,7 +14,14 @@ export type SeriesKey = (typeof SERIES)[number];
 
 export interface RunOptions { firstJob?: FirstJob | 'nolaw'; n?: number; homeLoc?: string; samples?: number; onProgress?: (f: number) => void }
 
+// A primary accepted offer (Workspace 03) conditions simulations on that first job, unless a manual path is active.
+export function primaryFirstJob(sc: Scenario): FirstJob | undefined {
+  const e = sc.offers.primary ? EMPLOYER_BY_ID[sc.offers.primary] : null;
+  return e && sc.luke.attendLaw && sc.career.mode !== 'manual' ? { employer: e.id, node: e.node, start: e.start * 1000, cat: e.cat } : undefined;
+}
+
 export function runMC(sc: Scenario, o: RunOptions = {}): MCSummary {
+  o = { ...o, firstJob: o.firstJob ?? primaryFirstJob(sc) };
   const t0 = performance.now();
   const n = o.n ?? sc.sim.n;
   const startYear = 2027;
@@ -95,7 +102,7 @@ export function locationSweep(sc: Scenario, onProgress?: (f: number) => void): L
     const scLoc: Scenario = { ...sc, household: { ...sc.household, homeLoc: loc.id, muni: loc.id === sc.household.homeLoc ? H.muni : '', priceOverride: loc.id === sc.household.homeLoc ? H.priceOverride : null } };
     for (let s = 0; s < n; s++) {
       const econ = econPath(scLoc, streamRng(sc.sim.seed, s, 1), startYear, nYears + 1);
-      const r = simulateLife(scLoc, econ, streamRng(sc.sim.seed, s, 2), {});
+      const r = simulateLife(scLoc, econ, streamRng(sc.sim.seed, s, 2), { firstJob: primaryFirstJob(sc) });
       if (r.buyAge != null) { ages.push(r.buyAge); for (const a of [35, 38, 40, 45]) if (r.buyAge <= a) pBy[a]++; }
       if (r.shortfallYears === 0) life++;
       if (r.buyAge != null) {
