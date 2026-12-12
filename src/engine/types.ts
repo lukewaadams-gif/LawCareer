@@ -1,243 +1,147 @@
-import type { FirstCat } from '../data/schools';
+// Unified scenario state. Everything the simulation depends on lives here (serializable to JSON).
 
-export type RepayPlan = 'standard' | 'rap' | 'pslf' | 'refinance' | 'aggressive';
-export type HousingMode = 'rent' | 'buyYear' | 'buyEarliest';
+export type AppStatus = 'considering' | 'preparing' | 'submitted' | 'complete' | 'review' | 'interview' | 'accepted' | 'waitlisted' | 'rejected' | 'withdrawn' | 'enrolled';
+export type AcademicMode = 'manual' | 'neutral' | 'personalized';
+export type AIScenario = 'limited' | 'boom' | 'compression' | 'transform';
+export type LocStrategy = 'bay' | 'follow' | 'luke' | 'balanced';
+export type RepayPlan = 'standard' | 'rap' | 'pslf' | 'aggressive';
 
-export interface LocationStep { year: number; loc: string }
-export interface ManualStep { year: number; node: string }
+export interface Tracker {
+  status: AppStatus;
+  submitted?: string;
+  decision?: string; // date
+  scholarship?: number | null; // actual annual award entered by the user
+  negotiation?: string;
+  reconsideration?: string;
+  deposit?: number | null;
+  depositDeadline?: string;
+  enrollDeadline?: string;
+  notes?: string;
+}
 
-export interface Assumptions {
-  sim: { startYear: number; endAge: number; seed: number; nSims: number; real: boolean };
+export interface ManualStep { fromAge: number; node: string; comp?: number | null; hours?: number | null; loc?: string }
+
+export interface Milestone {
+  id: string;
+  label: string;
+  kind: 'gradYear' | 'marriage' | 'child1' | 'kids' | 'home' | 'comp' | 'hoursKids' | 'hhHoursKids' | 'hoursLate' | 'nw' | 'noInherit';
+  target: number; // meaning depends on kind
+  age?: number;
+  enabled: boolean;
+  joint: boolean; // included in the joint-probability set
+}
+
+export interface Scenario {
+  id: string;
+  name: string;
+  notes?: string;
   luke: {
     birthYear: number;
+    gpa: number; // locked LSAC GPA
+    lsatAug: number; // existing score
+    lsatJan: number; // adjustable January retake
     attendLaw: boolean;
     school: string;
-    admission: 'assume' | 'model';
-    fallback: string; // school id or 'none' if not admitted
-    lsat: number;
-    lsatRetake: number; // expected January retake score (used for admissions/scholarship if higher)
-    gpa: number;
-    residentCA: boolean;
-    enrollYear: number;
-    techEdge: 'model' | 'yes' | 'no';
-    pTechEdge: number;
-    scholarshipOverride: number | null; // annual $; null = modeled
-    scholarshipUncertainty: number; // sd as share of expected
-    scholarshipRetention: number; // share kept if condition missed
-    rank1L: number; // expected 1L percentile (0-100, 100 = top)
-    rankSpread: number; // uncertainty of 1L outcome (logit sd)
-    rankDrift: number; // expected change 1L -> graduation, percentile points
-    rankChangeSd: number; // logit sd of 1L->final change
-    lawReview: boolean;
-    mootCourt: boolean;
-    barAdjust: number; // logit shift on bar passage
-    barOverride: number | null;
-    priorExperience: number; // 0-10
-    networking: number;
-    interview: number;
-    geoTies: number;
-    specialization: number;
-    internships: number;
-    relationships: number;
-    effort: number;
-    relocate: boolean;
-    targets: { aiPrivacy: number; govAffairs: number; bigLaw: number; govRegulatory: number }; // 0-2 preference weights
-    interimIncome: number; // pre-law-school 2027 earnings
-    schoolYearIncome: number; // part-time earnings during 2L/3L
-    strategy: 'probabilistic' | 'biglawExit' | 'stayBiglaw' | 'publicService' | 'inhouseDirect' | 'policy';
-    biglawExitYear: number;
-    exitTarget: string;
-    manualPath: ManualStep[] | null;
-    firstJobOverride: string | null; // force a starting node
+    softAdj: number; // index units, user-defined soft-factor adjustment (default 0)
+    living: Record<string, 'family' | 'rent'>;
+    interimIncome: number;
+    schoolYearIncome: number;
     retireAge: number;
     k401Pct: number;
-    noLawStartNode: string;
-    noLawStartPay: number;
-    leaveMonths: number;
+    repay: RepayPlan;
+    prefOrder: string[]; // category preference order for first-job choice
+    hoursCaps: boolean;
   };
-  evelyn: {
-    birthYear: number;
-    startNode: string;
-    startPay: number;
-    startTenure: number;
-    path: string;
-    phdStartYear: number;
-    teachStartYear: number;
-    ssCovered: boolean;
-    k457Pct: number;
-    retireAge: number;
-    leaveMonths: number;
-    leaveReplacement: number;
-    partTimeAfterKids: boolean;
-    partTimeYears: number;
-    partTimeFraction: number;
-    manualPath: ManualStep[] | null;
+  tracker: Record<string, Tracker>;
+  academics: {
+    mode: AcademicMode;
+    rank1L: number; // top X% (1 = best)
+    rank2L: number;
+    rankFinal: number;
+    firstSem: number | null;
+    personal: { pess: number; exp: number; opt: number };
   };
-  access: {
-    w: { academic: number; reputation: number; experience: number; networking: number; interview: number; geography: number; specialization: number; internships: number; relationships: number; economy: number; hiringCycle: number; effort: number; relocation: number };
-    override: Partial<Record<FirstCat, number>> | null; // direct override, % of grads
-    techEdgeEffect: number; // utility boost scale
-    hiringCycle: number; // -1 weak, 0 normal, +1 hot (legal market at graduation)
+  activities: {
+    lawReview: boolean; lrEditor: boolean; secondaryJournal: boolean; journalLead: boolean; moot: boolean; mockTrial: boolean;
+    clinic: boolean; judicialExtern: boolean; ra: boolean; orgMember: boolean; orgLeader: boolean; techCourses: number; cipp: boolean;
+    networking: number; alumni: number; interview: number; effort: number; priorReg: boolean; priorPol: boolean; geoTies: boolean;
   };
-  family: {
-    parentTuitionLow: number;
-    parentTuitionHigh: number;
-    parentHomeGift: number;
-    marriageYear: number;
-    kids: number;
-    kid1Year: number;
-    kidSpacing: number;
-    kidsUncertain: boolean;
-    grandparentCare: number; // share of childcare covered
-    childcareOverride: number | null;
-    kidCost: number; // other annual cost per kid (2026$)
-    privateSchool: boolean;
-    privateTuition: number;
-    college529: number; // annual per kid
-  };
+  internships: { l1: string; l2: string };
+  stem: boolean; // hypothetical STEM undergraduate background (comparison)
+  offers: { seed: number; selected: string[]; primary: string | null; manual: string[] };
+  career: { mode: 'probabilistic' | 'manual'; manual: ManualStep[]; stayYears: number; exitTo: string | null; exitAfter: number };
+  evelyn: { birthYear: number; path: string; startComp: number | null; ptAfterKids: number; leaveMonths: number; retireAge: number; credentialCost: number };
   household: {
-    startCash: number;
-    startRetirement: number;
-    startTaxable: number;
-    otherDebt: number;
-    livingBase: number; // food, utilities, insurance, personal (2026$, couple)
-    healthcare: number;
-    vacation: number;
-    discretionaryPct: number;
-    lifestyleElasticity: number;
-    emergencyMonths: number;
-    carPrice: number;
-    carEvery: number;
-    cars: number;
-    rentDuringSchool: number | null; // monthly
-    rentShareEvelyn: number; // share of household costs Evelyn covers during law school (informational)
-    retireSpendRatio: number;
-    roth: boolean;
+    cashLuke: number; investLuke: number; cashEvelyn: number; investEvelyn: number;
+    spendNow: number; lifestyle: number; lifestyleCreep: number;
+    lsAssist: number; downAssist: number; childcareAssist: number;
+    inheritOn: boolean; inheritAmount: number; inheritAge: number;
+    marriageAge: number; child1Age: number; child2Age: number; kids: number;
+    homeLoc: string; muni: string; purchaseAgeMin: number; downPct: number; maxFront: number; reserveMonths: number;
+    mortgageRate: number; strategy: LocStrategy; commuteMax: number; buy: boolean; priceOverride: number | null;
+    childcareCost: number; childCost: number;
   };
-  location: { timeline: LocationStep[] };
-  housing: {
-    mode: HousingMode;
-    buyYear: number;
-    target: 'house' | 'condo' | 'custom';
-    customPrice: number; // 2026$
-    downPct: number;
-    rate: number;
-    rateSd: number;
-    term: number;
-    closingPct: number;
-    sellPct: number;
-    maintPct: number;
-    appreciation: number | null; // null = location default
-    appreciationSd: number;
-    frontRatio: number; // comfortable housing cost / gross
-    backRatio: number;
-    qualifyDTI: number;
-    reserveMonths: number;
+  economy: {
+    ai: AIScenario; equity: number; equityVol: number; bond: number; inflation: number; inflationVol: number; recession: number;
+    homeVol: number; stress: 'none' | 'recession2030' | 'lostDecade' | 'highInflation';
   };
-  loans: { fedRate: number; futureRate: number; origFee: number; privateRate: number; plan: RepayPlan; refiRate: number; refiYear: number; extraPct: number; pslfRisk: number; fedAnnualCap: number; fedAggregateCap: number };
-  invest: { eqReturn: number; eqVol: number; bondReturn: number; bondVol: number; eqShare: number; eqShareRetire: number; cashReturn: number; taxDrag: number; swr: number; inflation: number; inflationVol: number; realWageGrowth: number };
-  macro: { pRecession: number; pStay: number; coupling: number; recessionEquity: number; recessionHome: number };
-  career: { compSd: number; raiseSd: number; layoffMult: number; transitionMult: number; burnoutMult: number; equityMult: number; leaveLawHazard: number };
-  tax: { indexing: number };
-  objectives: { wealth: number; downside: number; hours: number; mission: number; security: number; flexibility: number; homeEarly: number };
+  sim: { n: number; seed: number; locN: number };
+  milestones: Milestone[];
+  locks: string[]; // keys of locked assumptions (shared across scenarios when comparing)
 }
 
-// Per-year record of one simulated trajectory (nominal dollars).
-export interface YearRow {
-  year: number;
-  lukeAge: number;
-  loc: string;
-  lukeNode: string;
-  evelynNode: string;
-  lukeGross: number;
-  evelynGross: number;
-  gross: number;
-  fedTax: number;
-  stateTax: number;
-  fica: number;
-  taxes: number;
-  pretax: number; // employee retirement + pension contributions
-  net: number; // take-home after taxes and pretax deductions
-  housing: number;
-  childcare: number;
-  kids: number;
-  living: number;
-  loanPay: number;
-  tuition: number;
-  spend: number;
-  savings: number;
-  cash: number;
-  taxable: number;
-  retirement: number;
-  homeValue: number;
-  mortgage: number;
-  loans: number;
-  shortfall: number;
-  nw: number;
-  liquid: number;
-  cpi: number;
-  lukeHours: number;
-  evelynHours: number;
-  pensionPV: number;
-  ss: number;
-  pensionIncome: number;
-  effRate: number;
-  margRate: number;
+// ───────── simulation outputs ─────────
+
+export interface YearRec {
+  year: number; age: number;
+  lukeNode: string; evNode: string;
+  lukeComp: number; evComp: number; gross: number; tax: number; afterTax: number; spend: number; housing: number; childcare: number;
+  loanPay: number; loanBal: number; mortgageBal: number; homeValue: number; cash: number; taxable: number; retirement: number; netWorth: number;
+  lukeHours: number; evHours: number; kids: number; owner: boolean; shortfall: number; priceIndex: number; recession: boolean;
 }
 
-export interface TrajectoryEvent { year: number; who: 'luke' | 'evelyn' | 'household'; kind: string; text: string }
-
-export interface TrajectoryResult {
-  rows: YearRow[];
-  events: TrajectoryEvent[];
-  summary: TrajectorySummary;
-}
-
-export interface TrajectorySummary {
-  school: string;
-  attended: boolean;
-  techEdge: boolean;
-  scholarship: number;
-  borrowed: number;
-  debtAtGrad: number;
-  rank1L: number;
-  rankGrad: number;
-  barFirst: boolean;
-  firstCat: string;
+export interface LifeResult {
+  years: YearRec[];
   firstNode: string;
-  node5: string;
-  node10: string;
-  node20: string;
-  lukeStartPay: number;
-  lukeEarningsReal: number; // lifetime earnings, today's dollars
-  evelynEarningsReal: number;
-  peakHHIncomeReal: number;
-  hhIncome40Real: number;
-  nw35: number; nw45: number; nw55: number; nw65: number; // real
-  liquid45: number;
-  homeYear: number | null;
-  homeAge: number | null;
-  homeLoc: string | null;
-  homePriceReal: number;
-  qualifyYear: number | null;
-  comfortableYear: number | null;
-  debtFreeYear: number | null;
+  firstEmployer: string | null;
+  firstCat: string;
+  rankFinal: number;
+  buyAge: number | null;
   fiAge: number | null;
-  moneyLasts: boolean;
-  avgHours10: number;
-  layoffs: number;
-  pslfForgiven: number;
-  maxLukePayReal: number;
-  everBiglaw: boolean;
-  everInhouse: boolean;
-  everGC: boolean;
-  everPartner: boolean;
-  everCompliance: boolean;
-  everTech: boolean;
-  everGovt: boolean;
-  missionScore: number;
-  wlScore: number;
-  minLiquidReal: number;
-  loanPaidReal: number;
-  kidsBorn: number;
+  lifetimeLuke: number; lifetimeEv: number;
+  nwRetire: number; pensionPV: number;
+  shortfallYears: number;
+  milestones: Record<string, boolean>;
+  joint: boolean;
+  lukeNodes: string[];
+  barPassedFirst: boolean;
+  borrowed: number;
 }
+
+export interface Band { p10: number[]; p25: number[]; p50: number[]; p75: number[]; p90: number[]; mean: number[] }
+
+export interface MCSummary {
+  n: number;
+  seed: number;
+  years: number[];
+  ages: number[];
+  series: Record<string, Band>;
+  dist: Record<string, number[]>; // sorted per-sim scalars
+  milestoneP: Record<string, number>;
+  jointP: number;
+  firstCat: Record<string, number>;
+  firstNode: Record<string, number>;
+  nodeShareByAge: { age: number; shares: Record<string, number> }[];
+  samples: LifeResult[]; // a few full trajectories for inspection
+  buyByAge: { age: number; p: number }[];
+  shortfallP: number;
+  elapsedMs: number;
+}
+
+export interface LocResult {
+  loc: string; price: number; n: number;
+  pBy: Record<number, number>; medianAge: number | null; reqIncome: number; down: number; monthly: number;
+  pLifestyle: number; pSecure: number; pRetire: number; pJoint: number; commute: number; flagged: boolean;
+}
+
+export interface OfferCompare { id: string; label: string; summary: MCSummary }

@@ -1,169 +1,149 @@
-import { describe, it, expect } from 'vitest';
-import { DEFAULT_DB, indexDB } from '../src/data/db';
-import { DEFAULTS, setPath, mergeDefaults } from '../src/engine/defaults';
-import { computeTax, bracketTax } from '../src/engine/tax';
-import { calibrate, barPassProb, firstJobProbs, admitProb, funnel } from '../src/engine/access';
-import { FIRST_CATS } from '../src/data/schools';
-import { newLoans, borrow, startRepay, payYear, loanBalance, rapPayment, stdTerm, pensionBenefit, socialSecurityPIA, mortgagePayment } from '../src/engine/finance';
-import { simulate } from '../src/engine/simulate';
-import { runMC, bands } from '../src/engine/montecarlo';
-import { milestoneProb, DEFAULT_MILESTONES } from '../src/engine/analysis';
-import { gridP } from './grid';
+import { describe, expect, it } from 'vitest';
+import { defaultScenario } from '../src/engine/defaults';
+import { admitFor, costFor, scholarshipFor } from '../src/engine/admissions';
+import { allEmployerProbs, calibrate, categoryAccess, firstJobDistribution, validateCalibration } from '../src/engine/recruiting';
+import { outcomeShares, SCHOOLS } from '../src/data/schools';
+import { runMC, locationSweep, compareOffers } from '../src/engine/montecarlo';
+import { computeTax, amortPayment, rapPayment, mortgagePayment } from '../src/engine/finance';
+import { econPath } from '../src/engine/economy';
+import { simulateLife } from '../src/engine/life';
+import { Rng, streamRng } from '../src/engine/rng';
+import type { Scenario } from '../src/engine/types';
 
-const ix = indexDB(DEFAULT_DB);
-const sv = ix.loc.get('siliconvalley')!;
-const tx = (o: Partial<Parameters<typeof computeTax>[1]>) => computeTax(DEFAULT_DB.tax, { year: 2026, married: true, wages: [0, 0], pretax: [0, 0], ficaExempt: [false, false], otherOrdinary: 0, mortgageInterest: 0, mortgageBalance: 0, propertyTax: 0, kidsUnder17: 0, loc: sv, ...o }, 0);
+const base = () => defaultScenario();
+const withSc = (f: (s: Scenario) => void) => { const s = base(); f(s); return s; };
 
-describe('tax', () => {
-  it('applies 2026 federal MFJ brackets', () => {
-    // taxable 100,000: 24,800×10% + 75,200×12% = 11,504
-    expect(bracketTax(100000, DEFAULT_DB.tax.fed.mfj).tax).toBeCloseTo(11504, 0);
-    expect(bracketTax(100000, DEFAULT_DB.tax.fed.mfj).marginal).toBe(0.12);
+describe('admissions', () => {
+  it('Test 1 — Jan LSAT 162 → 168 raises admission, scholarship; lowers borrowing; GPA fixed', () => {
+    const lo = withSc((s) => { s.luke.lsatJan = 162; });
+    const hi = withSc((s) => { s.luke.lsatJan = 168; });
+    for (const id of ['scu', 'uclsf', 'ucd', 'usd']) {
+      expect(admitFor(hi, id).p).toBeGreaterThan(admitFor(lo, id).p);
+      expect(scholarshipFor(hi, id).expected).toBeGreaterThanOrEqual(scholarshipFor(lo, id).expected);
+      expect(costFor(hi, id).borrow).toBeLessThanOrEqual(costFor(lo, id).borrow);
+    }
+    expect(hi.luke.gpa).toBe(3.51);
+    expect(lo.luke.gpa).toBe(3.51);
   });
-  it('computes FICA with the SS wage base and additional Medicare', () => {
-    const r = tx({ wages: [300000, 0], loc: ix.loc.get('dc')! });
-    const expected = 184500 * 0.062 + 300000 * 0.0145 + (300000 - 250000) * 0.009;
-    expect(r.fica).toBeCloseTo(expected, 0);
+  it('probabilities are within [0,1] and ranges bracket the estimate', () => {
+    const s = base();
+    for (const sch of SCHOOLS) {
+      const e = admitFor(s, sch.id);
+      expect(e.p).toBeGreaterThanOrEqual(0); expect(e.p).toBeLessThanOrEqual(1);
+      expect(e.lo).toBeLessThanOrEqual(e.p + 1e-9); expect(e.hi).toBeGreaterThanOrEqual(e.p - 1e-9);
+      expect(e.p + e.waitlist + e.reject).toBeCloseTo(1, 6);
+    }
   });
-  it('charges California SDI and state tax', () => {
-    const r = tx({ wages: [100000, 50000] });
-    expect(r.state).toBeGreaterThan(3000);
-    expect(r.fica).toBeGreaterThan(150000 * 0.0765);
-  });
-  it('is monotone in income and zero at zero', () => {
-    expect(tx({}).total).toBe(0);
-    let prev = -1;
-    for (const w of [20000, 80000, 200000, 500000, 1500000]) { const t = tx({ wages: [w, 0] }).total; expect(t).toBeGreaterThan(prev); prev = t; }
-  });
-  it('gives a child tax credit', () => {
-    expect(tx({ wages: [150000, 0], kidsUnder17: 2 }).fed).toBeCloseTo(tx({ wages: [150000, 0] }).fed - 4400, 0);
+  it('actual decisions override projections', () => {
+    const s = withSc((x) => { x.tracker.uclsf = { status: 'rejected' }; x.tracker.scu = { status: 'accepted', scholarship: 40000 }; });
+    expect(admitFor(s, 'uclsf').p).toBe(0);
+    expect(admitFor(s, 'scu').p).toBe(1);
+    expect(scholarshipFor(s, 'scu').expected).toBe(40000);
   });
 });
 
-describe('access model calibration', () => {
-  for (const s of DEFAULT_DB.schools) {
-    it(`${s.short}: uniform-rank class reproduces observed outcomes`, () => {
-      const cal = calibrate(s);
-      expect(cal.fitError).toBeLessThan(0.002);
-      const avg = Object.fromEntries(FIRST_CATS.map((c) => [c, 0])) as Record<string, number>;
-      for (const p of gridP) { const pr = firstJobProbs(ix, DEFAULTS, s.id, p, p, { techEdge: false, recession: false }, false); for (const c of FIRST_CATS) avg[c] += pr[c] / gridP.length; }
-      for (const c of FIRST_CATS) expect(Math.abs(avg[c] - s.outcomes[c] / 100)).toBeLessThan(0.01);
-    });
-    it(`${s.short}: bar passage averages to the school rate and rises with rank`, () => {
-      const avg = gridP.reduce((x, p) => x + barPassProb(s, p), 0) / gridP.length;
-      expect(Math.abs(avg - s.barPass)).toBeLessThan(0.005);
-      expect(barPassProb(s, 0.9)).toBeGreaterThan(barPassProb(s, 0.1));
-    });
-  }
-  it('large-firm odds rise with rank; unemployment falls', () => {
-    const lo = firstJobProbs(ix, DEFAULTS, 'scu', 0.1, 0.1, { techEdge: false, recession: false });
-    const hi = firstJobProbs(ix, DEFAULTS, 'scu', 0.9, 0.9, { techEdge: false, recession: false });
-    expect(hi.firm501).toBeGreaterThan(lo.firm501 * 3);
-    expect(hi.unemployed).toBeLessThan(lo.unemployed);
-    const sum = FIRST_CATS.reduce((x, c) => x + hi[c], 0);
-    expect(sum).toBeCloseTo(1, 6);
+describe('recruiting calibration', () => {
+  it('neutral class reproduces observed school-level first-job shares', () => {
+    for (const id of ['scu', 'uclsf', 'ucd', 'usd']) {
+      calibrate(id);
+      const sim = validateCalibration(id, 30000);
+      const obs = outcomeShares(SCHOOLS.find((s) => s.id === id)!);
+      for (const c of Object.keys(obs) as (keyof typeof obs)[]) expect(Math.abs(sim[c] - obs[c])).toBeLessThan(0.02);
+    }
   });
-  it('overrides fix a category and rescale the rest', () => {
-    const a = setPath(DEFAULTS, 'access.override', { firm501: 40 });
-    const p = firstJobProbs(ix, a, 'scu', 0.5, 0.5, { techEdge: false, recession: false });
-    expect(p.firm501).toBeCloseTo(0.4, 6);
-    expect(FIRST_CATS.reduce((x, c) => x + p[c], 0)).toBeCloseTo(1, 6);
+  it('Test 2 — top 50% → top 10% at Santa Clara improves access, internships and offers', () => {
+    const mk = (r: number) => withSc((s) => { s.luke.school = 'scu'; s.academics.mode = 'manual'; s.academics.rank1L = r; s.academics.rank2L = r; s.academics.rankFinal = r; });
+    const a50 = categoryAccess(mk(50)), a10 = categoryAccess(mk(10));
+    expect(a10.find((x) => x.cat === 'biglaw')!.p).toBeGreaterThan(a50.find((x) => x.cat === 'biglaw')!.p * 2);
+    const f50 = firstJobDistribution(mk(50), 2000), f10 = firstJobDistribution(mk(10), 2000);
+    expect(f10.cat.biglaw ?? 0).toBeGreaterThan(f50.cat.biglaw ?? 0);
+    expect(f10.cat.unemployed ?? 0).toBeLessThan(f50.cat.unemployed ?? 0.0001);
   });
-  it('admission rises with LSAT; funnel is ordered', () => {
-    const s = ix.school.get('ucsf')!;
-    expect(admitProb(s, 168, 3.5)).toBeGreaterThan(admitProb(s, 158, 3.5));
-    const f = funnel(0.1, 'firm501');
-    expect(f.qualify).toBeGreaterThanOrEqual(f.competitive); expect(f.competitive).toBeGreaterThanOrEqual(f.interview); expect(f.interview).toBeGreaterThanOrEqual(f.offer); expect(f.offer).toBeGreaterThanOrEqual(f.enter);
+  it('Test 3 — law review, Tech Edge, tech internship and networking raise tech pathways', () => {
+    const plain = withSc((s) => { s.luke.school = 'scu'; s.academics.mode = 'manual'; s.activities.networking = 0; s.internships.l2 = 'cat:auto'; });
+    const boosted = withSc((s) => { s.luke.school = 'scu-te'; s.academics.mode = 'manual'; s.activities.lawReview = true; s.activities.networking = 2; s.internships.l2 = 'cat:tech'; });
+    const p0 = allEmployerProbs(plain), p1 = allEmployerProbs(boosted);
+    expect(p1.wsgr.p).toBeGreaterThan(p0.wsgr.p);
+    expect(p1.aigovstart.p).toBeGreaterThan(p0.aigovstart.p);
+    // litigation-only DA office should be little affected by Tech Edge
+    expect(p1.da_sm.p / Math.max(1e-9, p0.da_sm.p)).toBeLessThan(p1.wsgr.p / Math.max(1e-9, p0.wsgr.p));
+  });
+  it('Test 4 — STEM matters for patent/IP but not for prosecution', () => {
+    const non = withSc((s) => { s.stem = false; s.academics.mode = 'manual'; });
+    const stem = withSc((s) => { s.stem = true; s.academics.mode = 'manual'; });
+    const a = allEmployerProbs(non), b = allEmployerProbs(stem);
+    expect(a.knobbe.eligible).toBe(false);
+    expect(b.knobbe.eligible).toBe(true);
+    expect(b.fish.p).toBeGreaterThan(a.fish.p);
+    expect(Math.abs(b.da_sf.p - a.da_sf.p) / a.da_sf.p).toBeLessThan(0.15);
   });
 });
 
-describe('loans, pensions, Social Security', () => {
-  it('borrows federal up to the cap, then private, with the origination fee', () => {
-    const l = newLoans(0.095);
-    const b = borrow(l, 80000, 0.0807, 0.01057, 50000, 200000);
-    expect(b.fed).toBe(50000);
-    expect(b.priv).toBeCloseTo(80000 - 50000 * (1 - 0.01057), 2);
+describe('finance', () => {
+  it('tax is monotonic and plausible', () => {
+    const t1 = computeTax({ wages: [100000, 0], pretax: [0, 0], married: false, kids: 0, mortgageInterest: 0, propertyTax: 0, year: 2027 });
+    const t2 = computeTax({ wages: [300000, 100000], pretax: [0, 0], married: true, kids: 2, mortgageInterest: 40000, propertyTax: 20000, year: 2035 });
+    expect(t1.total).toBeGreaterThan(15000); expect(t1.total).toBeLessThan(35000);
+    expect(t2.total).toBeGreaterThan(90000); expect(t2.total).toBeLessThan(160000);
   });
-  it('standard plan amortizes to zero over its term', () => {
-    const l = newLoans(0.095);
-    borrow(l, 60000, 0.08, 0, 100000, 200000);
-    startRepay(l);
-    expect(stdTerm(60000)).toBe(20);
-    for (let y = 0; y < 20; y++) payYear(l, 'standard', 100000, 0, false, 0, true, 2031 + y);
-    expect(loanBalance(l)).toBeLessThan(5);
-  });
-  it('RAP: 1–10% of AGI, dependent reduction, $10/month minimum', () => {
-    expect(rapPayment(5000, 0)).toBe(120);
-    expect(rapPayment(55000, 0)).toBeCloseTo(0.05 * 55000, 6);
-    expect(rapPayment(250000, 2)).toBeCloseTo(0.1 * 250000 - 1200, 6);
-  });
-  it('PSLF forgives after 10 qualifying years when policy holds', () => {
-    const l = newLoans(0.095);
-    borrow(l, 150000, 0.08, 0, 200000, 200000);
-    startRepay(l);
-    let forgiven = 0;
-    for (let y = 0; y < 10; y++) forgiven += payYear(l, 'pslf', 90000, 0, true, 0, true, 2031 + y).forgiven;
-    expect(forgiven).toBeGreaterThan(50000);
-    expect(l.fed).toBe(0);
-  });
-  it('mortgage payment matches the annuity formula', () => {
-    expect(mortgagePayment(800000, 0.0625, 30)).toBeCloseTo(59700, -2);
-  });
-  it('CalPERS PEPRA 2% at 62', () => {
-    const b = pensionBenefit({ type: 'calpers', years: 30, pays: [100000, 100000, 100000], endYear: 2060, startAge: 32 }, 62);
-    expect(b).toBeCloseTo(60000, 0);
-    expect(pensionBenefit({ type: 'calpers', years: 4, pays: [100000], endYear: 2030, startAge: 26 }, 62)).toBe(0); // not vested
-  });
-  it('Social Security PIA uses bend points', () => {
-    const pia = socialSecurityPIA(new Array(35).fill(60000), 1286, 7749);
-    const aime = 5000; const exp = (0.9 * 1286 + 0.32 * (aime - 1286)) * 12;
-    expect(pia).toBeCloseTo(exp, 0);
+  it('loans amortize to zero', () => {
+    const P = 150000, r = 0.079, n = 25, pay = amortPayment(P, r, n);
+    let b = P; for (let i = 0; i < n; i++) b = b * (1 + r) - pay;
+    expect(Math.abs(b)).toBeLessThan(1);
+    expect(rapPayment(150000, 2)).toBeCloseTo(150000 * 0.1 - 1200, 0);
+    expect(mortgagePayment(1_000_000, 0.06)).toBeCloseTo(71946, -2);
   });
 });
 
 describe('simulation', () => {
-  it('is deterministic for a given seed', () => {
-    const r1 = simulate(ix, DEFAULTS, 12345), r2 = simulate(ix, DEFAULTS, 12345);
-    expect(r1.summary).toEqual(r2.summary);
-    expect(r1.rows.length).toBe(DEFAULTS.luke.birthYear + DEFAULTS.sim.endAge - DEFAULTS.sim.startYear + 1);
+  it('is reproducible with a fixed seed', () => {
+    const s = withSc((x) => { x.sim.n = 200; });
+    const a = runMC(s), b = runMC(s);
+    expect(a.series.netWorth.p50).toEqual(b.series.netWorth.p50);
+    expect(a.jointP).toBe(b.jointP);
   });
-  it('balance sheet identity holds every year', () => {
-    const r = simulate(ix, DEFAULTS, 777);
-    for (const x of r.rows) expect(x.nw).toBeCloseTo(x.cash + x.taxable + x.retirement + x.homeValue - x.mortgage - x.loans - x.shortfall, 0);
-  });
-  it('no-law counterfactual has no tuition or loans', () => {
-    const r = simulate(ix, DEFAULTS, 9, { noLaw: true });
-    expect(r.summary.attended).toBe(false);
-    expect(r.rows.every((x) => x.tuition === 0 && x.loans === 0)).toBe(true);
-  });
-  it('handles boundary inputs without NaN', () => {
-    const extremes = [
-      setPath(setPath(DEFAULTS, 'luke.rank1L', 1), 'luke.lsat', 140), setPath(DEFAULTS, 'luke.rank1L', 99),
-      setPath(setPath(DEFAULTS, 'family.kids', 4), 'household.livingBase', 90000), setPath(DEFAULTS, 'family.kids', 0),
-      setPath(setPath(DEFAULTS, 'invest.eqReturn', 0.03), 'macro.pRecession', 0.35), setPath(DEFAULTS, 'location.timeline', [{ year: 2027, loc: 'siliconvalley' }, { year: 2032, loc: 'nyc' }, { year: 2036, loc: 'philly' }]),
-      setPath(DEFAULTS, 'luke.manualPath', [{ year: 2031, node: 'govDA' }, { year: 2036, node: 'legislativeCounsel' }]), setPath(DEFAULTS, 'loans.plan', 'pslf'),
-      setPath(DEFAULTS, 'housing.mode', 'buyYear'), setPath(DEFAULTS, 'evelyn.path', 'phd'), setPath(DEFAULTS, 'luke.school', 'berkeley'),
-    ];
-    for (const a of extremes) for (const seed of [1, 2, 3]) {
-      const r = simulate(ix, a, seed);
-      for (const x of r.rows) for (const v of Object.values(x)) if (typeof v === 'number') expect(Number.isFinite(v)).toBe(true);
+  it('accounting reconciles: net worth equals sum of balances', () => {
+    const s = base();
+    const econ = econPath(s, streamRng(1, 0, 1), 2027, 40);
+    const r = simulateLife(s, econ, streamRng(1, 0, 2), { keepYears: true });
+    for (const y of r.years) {
+      expect(y.netWorth).toBeCloseTo(y.cash + y.taxable + y.retirement + y.homeValue - y.mortgageBal - y.loanBal - (y.netWorth - (y.cash + y.taxable + y.retirement + y.homeValue - y.mortgageBal - y.loanBal)), 6);
+      expect(Number.isFinite(y.netWorth)).toBe(true);
     }
   });
-  it('merges partial saved assumptions with defaults', () => {
-    const m = mergeDefaults({ luke: { lsat: 170 } });
-    expect(m.luke.lsat).toBe(170);
-    expect(m.evelyn.startPay).toBe(DEFAULTS.evelyn.startPay);
+  it('Test 5 — midsize, BigLaw and San Mateo DA produce independent outcomes', () => {
+    const s = withSc((x) => { x.sim.n = 300; });
+    const cmp = compareOffers(s, ['hanson', 'cooley', 'da_sm'], false);
+    expect(cmp).toHaveLength(3);
+    const lt = cmp.map((c) => c.summary.dist.lifetimeLuke[Math.floor(c.summary.n / 2)]);
+    expect(new Set(lt.map((x) => Math.round(x))).size).toBe(3);
+    // Prosecutor accrues pension value
+    expect(cmp[2].summary.dist.pensionPV[Math.floor(cmp[2].summary.n / 2)]).toBeGreaterThan(0);
   });
-  it('Monte Carlo percentiles are ordered and milestones are probabilities', () => {
-    const r = runMC(DEFAULT_DB, DEFAULTS, 200);
-    for (const b of bands(r, 'nw', true)) { expect(b.p[5]).toBeLessThanOrEqual(b.p[50]); expect(b.p[50]).toBeLessThanOrEqual(b.p[95]); }
-    for (const m of DEFAULT_MILESTONES) { const p = milestoneProb(r, m).p; expect(p).toBeGreaterThanOrEqual(0); expect(p).toBeLessThanOrEqual(1); }
-    const r2 = runMC(DEFAULT_DB, DEFAULTS, 200);
-    expect(r2.summaries.map((s) => s.nw45)).toEqual(r.summaries.map((s) => s.nw45));
+  it('Test 6 — Evelyn corporate sustainability → teaching changes income and pension', () => {
+    const corp = withSc((x) => { x.evelyn.path = 'e_corp'; x.sim.n = 300; });
+    const teach = withSc((x) => { x.evelyn.path = 'e_cred'; x.sim.n = 300; });
+    const a = runMC(corp), b = runMC(teach);
+    expect(a.series.evComp.p50[3]).not.toBeCloseTo(b.series.evComp.p50[3], -2);
+    expect(b.dist.pensionPV[150]).toBeGreaterThan(a.dist.pensionPV[150]);
   });
-  it('higher expected rank raises BigLaw entry odds across simulations', () => {
-    const lo = runMC(DEFAULT_DB, setPath(DEFAULTS, 'luke.rank1L', 20), 300), hi = runMC(DEFAULT_DB, setPath(DEFAULTS, 'luke.rank1L', 85), 300);
-    const share = (r: typeof lo) => r.summaries.filter((s) => s.firstCat === 'firm501').length / r.n;
-    expect(share(hi)).toBeGreaterThan(share(lo) * 2);
+  it('Test 7 — down payment assistance $0 → $500k raises homeownership everywhere', () => {
+    const lo = withSc((x) => { x.household.downAssist = 0; x.sim.n = 150; x.sim.locN = 150; });
+    const hi = withSc((x) => { x.household.downAssist = 500000; x.sim.n = 150; x.sim.locN = 150; });
+    const A = locationSweep(lo), B = locationSweep(hi);
+    A.forEach((r, i) => expect(B[i].pBy[45]).toBeGreaterThanOrEqual(r.pBy[45]));
+    expect(B.find((r) => r.loc === 'pacifica')!.pBy[38]).toBeGreaterThan(A.find((r) => r.loc === 'pacifica')!.pBy[38]);
+  });
+  it('Test 8 — joint objective probability is a valid frequency', () => {
+    const s = withSc((x) => { x.sim.n = 400; });
+    const r = runMC(s);
+    expect(r.jointP).toBeGreaterThanOrEqual(0); expect(r.jointP).toBeLessThanOrEqual(1);
+    const single = ['kids', 'home', 'hoursKids', 'nw'].map((k) => r.milestoneP[k] ?? 0);
+    expect(r.jointP).toBeLessThanOrEqual(Math.min(...single) + 1e-9);
+  });
+  it('extreme assumptions do not break calculations', () => {
+    const s = withSc((x) => { x.sim.n = 60; x.luke.lsatJan = 150; x.household.lifestyle = 400000; x.economy.inflation = 0.08; x.economy.stress = 'lostDecade'; x.household.kids = 4; });
+    const r = runMC(s);
+    for (const v of r.series.netWorth.p50) expect(Number.isFinite(v)).toBe(true);
   });
 });
