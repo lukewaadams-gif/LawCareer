@@ -8,7 +8,7 @@ All money is modeled in **real 2026 dollars**. Nominal display multiplies by (1 
 - P(admit) = logistic(logit(p₀) + 1.7·z), where p₀ is the chance for an applicant exactly at both medians (school-specific anchor consistent with the acceptance rate). **Range**: anchor ± 0.6 logit and slope 1.3–2.1. Bands: Likely (≥ 70%), Target (40–70%), Reach (15–40%), Unlikely (< 15%).
 - Tech Edge: P(SCU admit) × P(Tech Edge | SCU) with a separate, more selective anchor.
 - Waitlist share is a heuristic function of the index near the admit boundary.
-- Tracker decisions override: accepted = 1, rejected = 0, waitlisted = waitlist conversion assumption.
+- Tracker decisions override: accepted/enrolled = 1, rejected/withdrawn = 0, waitlisted = 25% of the prior estimate (assumed conversion).
 
 ## 2. Scholarships & cost
 - Expected award fraction = maxFrac × logistic(slope·(z − z₀)) of tuition, with an interquartile band. Actual awards entered in the tracker replace projections everywhere.
@@ -38,7 +38,7 @@ All money is modeled in **real 2026 dollars**. Nominal display multiplies by (1 
 - Student loans: tiered Standard (10–25 yrs by balance), RAP (1–10% of AGI less $50/month per dependent), PSLF (forgiveness after 10 years of qualifying employment), or aggressive prepayment.
 - Home purchase: earliest at the chosen age, when (down payment + closing + reserve) ≤ liquid assets + remaining family assistance and housing cost ≤ max front-end ratio of gross income.
 - Savings waterfall: retirement contributions (401(k)/match) → cash reserve → taxable investments; deficits draw down cash then taxable assets (recorded as shortfall years).
-- FI age: first age when liquid + retirement assets ≥ 25 × annual spending.
+- FI age: first age (≥ 35) when a 3.5% withdrawal from liquid + retirement assets plus pension covers annual expenses and loan payments.
 
 ## 6. Economy (`src/engine/economy.ts`)
 Two-state recession Markov chain; equity returns (normal, regime-adjusted), bonds, AR(1) inflation, home appreciation and mortgage rates. Stress modes: recession at graduation, lost decade for equities, high inflation 2027–2032. AI scenarios shift recruiting intercepts, boost AI/privacy demand and change layoff/comp dynamics for exposed roles (illustrative).
