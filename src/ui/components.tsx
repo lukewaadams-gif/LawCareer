@@ -202,13 +202,27 @@ export function downloadCSV(name: string, rows: Record<string, unknown>[]) {
   download(name, csv, 'text/csv');
 }
 
-export function download(name: string, text: string, type = 'application/json') {
+// In the hosted artifact viewer, files go through the platform's `downloads` capability; elsewhere a plain link.
+let dlCap: Promise<any> | null = null;
+function downloadsCap(): Promise<any> {
+  const c = (window as any).claude;
+  if (!c?.use) return Promise.resolve(null);
+  if (!dlCap) dlCap = Promise.race([c.use('downloads').catch(() => null), new Promise((r) => setTimeout(() => r(null), 3000))]);
+  return dlCap;
+}
+
+export async function download(name: string, text: string, type = 'application/json') {
+  const cap = await downloadsCap();
+  if (cap) {
+    try { await cap.save({ filename: name, data: text }); } catch { /* declined or refused */ }
+    return;
+  }
   try {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   } catch { /* downloads blocked */ }
 }
 
